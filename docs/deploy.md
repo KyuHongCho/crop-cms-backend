@@ -956,6 +956,85 @@ H=/opt/cms/index-history
 cd /opt/cms/site && while IFS= read -r f; do rm -f -- "$f"; done < "$H/prune.txt"
 ```
 
+### Deploying with spa-deploy.sh
+
+`prod/spa-deploy.sh` does the server's part of steps 39-41 and the rollback of step 44, one command per action, on a tarball of the build. `check` reads a tarball and changes nothing; `deploy` saves an unsaved live page as step 39 does, copies in the order of step 40 (`assets/`, then `favicon.svg` and `robots.txt`, then `index.html` last, each file written under a temporary name in its own folder and renamed into place), then runs checks 41 (a) to (f) and records the page as 41 (b) does. Check (a) runs twice: (a1) compares every file other than `index.html` before the page is swapped, (a2) compares the page after. Check (f) skips `docker system df`: the script never runs Docker. Steps 38-45 stay as the fallback.
+
+**Status: tested in a container only.** `bash prod/check.sh` runs `prod/spa-deploy.test.sh`, which deploys, refuses and rolls back test builds in a throwaway `ubuntu:24.04` container, as user `ubuntu`, on the `/opt/cms` paths below. It has not yet run on the real server.
+
+What it keeps:
+
+- `/opt/cms/deploy-state/`: `LIVE` (the build last deployed or rolled back to), `PIN` (written by `rollback`), `STOP` (the time and the reason a safety check failed) and `lock`. Every command except `status` takes the lock; a second command while it is held prints `busy` and exits `75` without changing anything.
+- `/opt/cms/spa-staging/`: one folder per run, removed when the run ends (a run killed with `kill -9` leaves its folder behind). Caddy does not serve it.
+- It never deletes anything under `/opt/cms/site` or `/opt/cms/index-history`.
+
+`deploy` refuses while `STOP` is set, and while `PIN` is set unless it is given `--override-pin` (the PIN then stays). It writes `STOP` and stops when:
+
+- before anything on the site changes: `df` shows more than 85 percent of `/` used; the tarball's SHA-256 is not the one given; the tarball unpacks to more than 20 MiB; it holds anything but the folders `./` and `./assets/` and the plain files `./index.html`, `./favicon.svg`, `./robots.txt` and `./assets/` followed by a name of letters, digits, `.`, `_` and `-` that starts with a letter or digit; it has no `./index.html` or no `./favicon.svg`; `index.<commit>.html` exists in the history with other bytes; or an asset of the build exists on the site with other bytes;
+- after the copies, before the swap: check (a1) fails, so the old page keeps loading its old files;
+- after the swap: check (a2) or (b) to (f) fails. The new page then stays live, and the reason says which check failed;
+- at any point after the STOP and PIN refusals, the run ends in an error no check names, or gets a hangup, an interrupt, a `kill` or a broken pipe (for example an `ssh` connection that drops mid-deploy): the reason is then `deploy ended unexpectedly` with the exit code. A `kill -9` or an out-of-memory kill cannot be caught: it leaves no `STOP`, so after one read `status` and compare the live page with step 42.
+
+The exit codes are `0` (done), `1` (refused or failed), `2` (wrong arguments) and `75` (busy). `SPA_DEPLOY_TEST_DF` and `SPA_DEPLOY_TEST_ALTER_A1` exist for the test only; never set them on the server.
+
+**Install, once, on the server.** The script runs as a copy, so a later `git pull` does not change the deploy logic; run the last line again to update it. `status` then prints `LIVE: none (no LIVE file)`, `PIN: none`, `STOP: none`, the last `deployed.log` line, `df` and the size of the site.
+
+```sh
+git -C /opt/cms/app pull --ff-only
+install -d -o ubuntu -g ubuntu /opt/cms/bin /opt/cms/deploy-state /opt/cms/spa-staging
+install -m 755 /opt/cms/app/prod/spa-deploy.sh /opt/cms/bin/spa-deploy.sh
+/opt/cms/bin/spa-deploy.sh status
+```
+
+**On the laptop: build, pack, upload.** Run step 38 (the build and its guards, which set `INFRA`, `FRONT` and `SHA`), then the first block of step 40 (it sets `SSH_KEY` and `SITE_HOST`). The tarball is written outside both checkouts, so the frontend stays clean for the next step 38. `--no-xattrs` keeps macOS from adding extended-attribute headers, which the server's GNU `tar` warns about once per file; `COPYFILE_DISABLE=1` keeps it from adding `._` files, which the script refuses. The first block prints the tarball's SHA-256; the copy must end with `exit: 0` (if it fails, paste only that number: the error can contain the server address).
+
+```sh
+TARBALL="$(mktemp -d)/spa.tar.gz"
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$FRONT/dist" -czf "$TARBALL" . && TAR_SUM=$(shasum -a 256 "$TARBALL" | cut -d' ' -f1) && echo "$TAR_SUM"
+scp -i "$SSH_KEY" "$TARBALL" "${SITE_HOST}:spa-$SHA.tar.gz"; echo "exit: $?"
+```
+
+**Check, then deploy.** `check` prints `LIVE`, `PIN`, `STOP`, the disk, the number of new assets and their names, whether `favicon.svg`, `robots.txt` and `index.html` would change, whether `index.$SHA.html` is already in the history, and whether the live page is saved (if it is not, `deploy` first saves it as `index.unsaved-` followed by the UTC time). It ends with `check: OK` and `exit: 0`. Do not deploy after `check: NOT OK` or any `conflict:` line.
+
+```sh
+ssh -i "$SSH_KEY" "$SITE_HOST" /opt/cms/bin/spa-deploy.sh check "spa-$SHA.tar.gz" "$SHA" "$TAR_SUM"; echo "exit: $?"
+```
+
+The deploy prints a line per step and ends with `deployed` and the commit, then `exit: 0`. If a check fails, the output ends instead with a `STOP:` line naming it and `exit: 1`; when that check ran after the swap, the new page stays live. Never read a non-zero exit as a finished deploy. Run `status` after every deploy: it must print `STOP: none` and `LIVE:` with the commit. The last line removes the uploaded tarball from the server's home folder.
+
+```sh
+ssh -i "$SSH_KEY" "$SITE_HOST" /opt/cms/bin/spa-deploy.sh deploy "spa-$SHA.tar.gz" "$SHA" "$TAR_SUM"; echo "exit: $?"
+ssh -i "$SSH_KEY" "$SITE_HOST" /opt/cms/bin/spa-deploy.sh status
+ssh -i "$SSH_KEY" "$SITE_HOST" rm -f "spa-$SHA.tar.gz"
+```
+
+Then step 42 from the laptop, from `infra/` (`cd "$INFRA"` first, because the block starts with `cd ..`).
+
+**Roll back, unpin, clear a stop.** `rollback` swaps the live page for a history page in one rename, as step 44 does, and writes `PIN` and `LIVE`; it works while `STOP` or `PIN` is set and removes neither, and it appends no `deployed.log` line. Set `BACK` to the build's 7 characters, or to `placeholder` (`ls /opt/cms/index-history` and `deployed.log` list the builds). Then run `status`.
+
+```sh
+BACK=f3753b0
+ssh -i "$SSH_KEY" "$SITE_HOST" /opt/cms/bin/spa-deploy.sh rollback "$BACK"; echo "exit: $?"
+```
+
+After a rollback, step 42 does not fit as written: its second command compares the live page with the laptop's `dist/`, so after a rollback to another build it prints `STOP: the live page names another script`, which is then expected. Run only its first command, `bash prod/outside-check.sh demo.cropcms.com --only spa` from the repository root: it must end with `ALL PASS` for a rolled-back build, and after `rollback placeholder` its `shell`, `asset-js` and `asset-css` rows fail, because the placeholder is not the app. Then compare the live page with the history page, byte for byte (Caddy serves the file as it is). It prints `the live page is index.` followed by `BACK` and `.html`, or a `STOP`.
+
+```sh
+test "$(curl -s https://demo.cropcms.com/ | shasum -a 256 | cut -d' ' -f1)" = "$(ssh -i "$SSH_KEY" "$SITE_HOST" sha256sum "/opt/cms/index-history/index.$BACK.html" | cut -d' ' -f1)" && echo "the live page is index.$BACK.html" || echo "STOP: the live page is not index.$BACK.html"
+```
+
+`unpin` removes `PIN`, so `deploy` works again without `--override-pin`. Run it only when the next deploy is wanted.
+
+```sh
+ssh -i "$SSH_KEY" "$SITE_HOST" /opt/cms/bin/spa-deploy.sh unpin
+```
+
+`clear-stop` prints the reason and removes `STOP`. Read the reason with `status` and fix its cause first.
+
+```sh
+ssh -i "$SSH_KEY" "$SITE_HOST" /opt/cms/bin/spa-deploy.sh clear-stop
+```
+
 ### Deploying a later frontend build
 
 About ten commands, no container change. File counts are not compared with a fixed number: (a) and (d) of step 41 are the comparisons.
