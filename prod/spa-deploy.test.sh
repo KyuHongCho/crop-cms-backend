@@ -37,7 +37,7 @@ mkbuild() {
   printf 'User-agent: *\nDisallow:\n' >"$d/robots.txt"
 }
 
-# The CI packaging: names start with ./ and the bytes do not depend on mtimes or owners.
+# Names start with ./, as with the runbook's `tar -C dist -czf … .`; fixed mtime, owner and mode make the bytes repeatable.
 mktar() {
   local dir=$1 out=$2
   shift 2
@@ -341,6 +341,13 @@ ok_if "deploy that cannot write the (c) list exits 1" test "$rc" -eq 1
 ok_if "it writes a (c) STOP" grep -q "(c) could not build the list of referenced names" "$C/deploy-state/STOP"
 ok_if "it does not go on to print deployed" test "$(grep -c '^deployed ' "$W/out")" -eq 0
 
+echo "-- a placement that fails leaves no temporary file on the site"
+deploy_ab
+mv "$C/site/index.html" "$W/page" && mkdir "$C/site/index.html"
+run -- rollback aaaaaaa
+ok_if "a rollback whose rename fails exits 1" test "$rc" -eq 1
+ok_if "it leaves no .spa-deploy.tmp on the site" test -z "$(find "$C/site" -name .spa-deploy.tmp)"
+rmdir "$C/site/index.html" && mv "$W/page" "$C/site/index.html"
 echo "-- unexpected errors and usage"
 deploy_ab
 chmod 555 "$C/spa-staging"

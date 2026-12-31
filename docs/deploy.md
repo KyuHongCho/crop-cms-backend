@@ -965,8 +965,8 @@ cd /opt/cms/site && while IFS= read -r f; do rm -f -- "$f"; done < "$H/prune.txt
 What it keeps:
 
 - `/opt/cms/deploy-state/`: `LIVE` (the build last deployed or rolled back to), `PIN` (written by `rollback`), `STOP` (the time and the reason a safety check failed) and `lock`. Every command except `status` takes the lock; a second command while it is held prints `busy` and exits `75` without changing anything.
-- `/opt/cms/spa-staging/`: one folder per run, removed when the run ends (a run killed with `kill -9` leaves its folder behind). Caddy does not serve it.
-- It never deletes anything under `/opt/cms/site` or `/opt/cms/index-history`.
+- `/opt/cms/spa-staging/`: one folder per run, removed when the run ends. A run killed with `kill -9` leaves its folder behind, and may leave a `.spa-deploy.tmp` in `/opt/cms/site`, `/opt/cms/site/assets` or `/opt/cms/index-history`; delete it by hand. Check (d) of the next deploy stops on one left in `/opt/cms/site` or its `assets/` folder, but nothing reports one left in `/opt/cms/index-history`. Caddy does not serve the staging folder.
+- It never deletes anything under `/opt/cms/site` or `/opt/cms/index-history` except its own `.spa-deploy.tmp`.
 
 `deploy` refuses while `STOP` is set, and while `PIN` is set unless it is given `--override-pin` (the PIN then stays). It writes `STOP` and stops when:
 

@@ -16,6 +16,7 @@ EX_BUSY=75
 
 RUN=""
 STOP_ON_EXIT=0
+PLACE_TMP=""
 
 say() { printf '%s\n' "$*"; }
 err() { printf '%s\n' "$*" >&2; }
@@ -46,6 +47,7 @@ finish() {
   local rc=$?
   # Cleanup first: after a dropped ssh connection, write_stop's message to stderr is a second SIGPIPE that ends the shell.
   if [ -n "$RUN" ]; then rm -rf -- "$RUN"; fi
+  if [ -n "$PLACE_TMP" ]; then rm -f -- "$PLACE_TMP"; fi
   # A deploy that dies between its checks and its end (an unforeseen error, a kill) may have changed the site.
   if [ "$STOP_ON_EXIT" = 1 ] && [ "$rc" -ne 0 ]; then write_stop "deploy ended unexpectedly (exit $rc)"; fi
   exit "$rc"
@@ -86,14 +88,13 @@ oneline() { printf '%s' "$1" | tr '\n' ' ' | cut -c1-300; }
 
 # Places src at dest through a temporary file in dest's own directory, so the rename is atomic.
 place() {
-  local tmp
-  tmp="$(dirname -- "$2")/.spa-deploy.tmp"
-  cp -- "$1" "$tmp" && chmod 644 "$tmp" && mv -f -T "$tmp" "$2"
+  PLACE_TMP="$(dirname -- "$2")/.spa-deploy.tmp"
+  cp -- "$1" "$PLACE_TMP" && chmod 644 "$PLACE_TMP" && mv -f -T "$PLACE_TMP" "$2" && PLACE_TMP=""
 }
 
 save_copy() {
-  local tmp="$HIST/.spa-deploy.tmp"
-  cp -p -- "$1" "$tmp" && mv -f -T "$tmp" "$2"
+  PLACE_TMP="$HIST/.spa-deploy.tmp"
+  cp -p -- "$1" "$PLACE_TMP" && mv -f -T "$PLACE_TMP" "$2" && PLACE_TMP=""
 }
 
 parse_build_args() {
