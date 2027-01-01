@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Asserts docker-compose.prod.yaml keeps cms unpublished and the proxy minimal, ACME_CA reaches caddy with a
-# production default, .env.prod.example cannot start the stack unfilled, docs/deploy.md passes its lint and
-# outside-check.sh passes its stub tests. Needs docker and python3; no containers start (dummy secrets, env -i).
+# production default, .env.prod.example cannot start the stack unfilled, docs/deploy.md passes its lint, and
+# outside-check.sh and spa-deploy.sh pass their tests. Needs docker and python3; the stack never starts (env -i).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 export DB_USER="${DB_USER:-cms_app}" DB_PASSWORD="${DB_PASSWORD:-dummy}" DB_HOST="${DB_HOST:-dummy-host}"
@@ -322,5 +322,7 @@ PY
 status=$?
 echo "-- outside-check.sh against stub tools"
 bash prod/outside-check.test.sh || status=1
+echo "-- spa-deploy.sh in an ubuntu:24.04 container"
+bash prod/spa-deploy.test.sh || status=1
 if [ "$status" -eq 0 ]; then echo "ALL PASS"; else echo "FAILED"; cat "$TMP/prod.err" "$TMP/dev.err"; fi
 exit "$status"

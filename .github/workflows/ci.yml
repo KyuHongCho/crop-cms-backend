@@ -50,7 +50,8 @@ jobs:
         run: docker compose config -q
 
       - name: Production compose keeps cms unpublished and the proxy minimal
-        # Renders docker-compose.prod.yaml with dummy values; starts nothing.
+        # Renders docker-compose.prod.yaml with dummy values and starts no stack; the spa-deploy.sh
+        # tests run in a throwaway ubuntu:24.04 container.
         run: bash prod/check.sh
 
       - name: Image builds

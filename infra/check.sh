@@ -342,7 +342,8 @@ def scan_tree(root, use_git):
 in_git = git_run(repo, "rev-parse", "--git-dir")[0] == 0
 rels = {p.relative_to(repo).as_posix() for p in scan_set(repo, in_git)}
 want_set = {"docs/operations.md", "README.md", "docker-compose.yaml", "docker-compose.prod.yaml", "proxy/Caddyfile",
-            "prod/check.sh", "prod/smoke.sh", "prod/outside-check.sh", "prod/outside-check.test.sh", ".env.example"}
+            "prod/check.sh", "prod/smoke.sh", "prod/outside-check.sh", "prod/outside-check.test.sh",
+            "prod/spa-deploy.sh", "prod/spa-deploy.test.sh", ".env.example"}
 check("the scan set includes the operations doc, README, both compose files, Caddyfile, every prod script and .env.example", want_set <= rels, str(want_set - rels))
 bad = scan_tree(repo, in_git)
 check("no private key, access key id, quoted secret, SQL password literal, account id, real IP, AWS hostname, "
